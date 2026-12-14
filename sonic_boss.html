@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Sonic Team vs Eggman</title>
+<style>
+  body { margin: 0; background: #0d1117; color: #fff; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; }
+  canvas { background: linear-gradient(#1a2a6c, #b21f1f, #fdbb2d); border: 2px solid #fff; margin-top: 10px; }
+  .menu, .controls { margin: 10px; display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  button { padding: 8px 14px; font-size: 14px; font-weight: bold; cursor: pointer; border: none; border-radius: 5px; background: #ffcc00; color: #000; }
+  button:hover { background: #ffe066; }
+  button:disabled { background: #555; color: #999; cursor: not-allowed; }
+</style>
+</head>
+<body>
+
+<div class="menu" id="menu">
+  <button onclick="startGame('easy')">Лёгкий</button>
+  <button onclick="startGame('medium')">Средний</button>
+  <button onclick="startGame('hard_std')">Сложный</button>
+  <button onclick="startGame('hardmode')">Хардмод (4 Эггмана)</button>
+  <button onclick="startGame('mega')">Мега-Ультра Хард</button>
+</div>
+
+<div class="controls" id="controls" style="display:none;">
+  <button onclick="usePower(1)">[1] Атака команды</button>
+  <button onclick="usePower(2)">[2] Взрыв скорости</button>
+  <button onclick="usePower(3)">[3] Энерго-залп</button>
+  <button id="chaosBtn" onclick="activateChaos()" disabled>[4] Изумруд-Хаоса (0/100%)</button>
+</div>
+
+<canvas id="game" width="900" height="500"></canvas>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+const DIFFICULTIES = {
+  easy:     { heroHp: 150, eggCount: 1, eggHp: 300, metalInterval: 30, metalHp: 50 },
+  medium:   { heroHp: 150, eggCount: 1, eggHp: 300, metalInterval: 25, metalHp: 100 },
+  hard_std: { heroHp: 150, eggCount: 1, eggHp: 300, metalInterval: 20, metalHp: 150 },
+  hardmode: { heroHp: 200, eggCount: 4, eggHp: 300, metalInterval: 15, metalHp: 200 },
+  mega:     { heroHp: 200, eggCount: 4, eggHp: 500, metalInterval: 10, metalHp: 300 }
+};
+
+let state = null;
+const keys = {};
+window.addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (!state || state.over) return;
+  if (e.key === '1') usePower(1);
+  if (e.key === '2') usePower(2);
+  if (e.key === '3') usePower(3);
+  if (e.key === '4') activateChaos();
+});
+window.addEventListener('keyup', e => keys[e.code] = false);
+
+function startGame(diffKey) {
+  const cfg = DIFFICULTIES[diffKey];
+  document.getElementById('controls').style.display = 'flex';
+
+  const heroes = [
+    { name: 'Соник', color: '#1e90ff', superColor: '#ffd700', y: 100 },
+    { name: 'Шедоу', color: '#222222', superColor: '#fffacd', y: 200 },
+    { name: 'Наклз', color: '#ff3333', superColor: '#ff99cc', y: 300 },
+    { name: 'Тейлз', color: '#ff9900', superColor: '#ffff66', y: 400 }
+  ].map(h => ({ ...h, x: 100, hp: cfg.heroHp, maxHp: cfg.heroHp, super: false }));
+
+  const eggmans = [];
+  for (let i = 0; i < cfg.eggCount; i++) {
+    eggmans.push({
+      x: 750,
+      y: (500 / (cfg.eggCount + 1)) * (i + 1),
+      hp: cfg.eggHp,
+      maxHp: cfg.eggHp,
+      dir: i % 2 === 0 ? 1 : -1
+    });
+  }
+
+  state = {
+    cfg,
+    heroes,
+    eggmans,
+    metals: [],
+    projectiles: [],
+    chaosCharge: 0,
+    metalTimer: cfg.metalInterval,
+    lastTime: performance.now(),
+    over: false,
+    win: false
+  };
+  requestAnimationFrame(loop);
+}
+
+function usePower(type) {
+  if (!state || state.over) return;
+  state.heroes.forEach(h => {
+    if (h.hp <= 0) return;
+    const dmg = (h.super ? 2 : 1) * (type === 1 ? 15 : type === 2 ? 25 : 35);
+    state.projectiles.push({
+      x: h.x + 25, y: h.y, vx: 8 + type * 2,
+      color: h.super ? '#ffd700' : h.color,
+      fromHero: true, dmg, radius: type * 4 + 4
+    });
+  });
+}
+
+function activateChaos() {
+  if (!state || state.over || state.chaosCharge < 100) return;
+  state.chaosCharge = 0;
+  state.heroes.forEach(h => {
+    if (h.hp > 0 && !h.super) {
+      h.super = true;
+      h.maxHp *= 2;
+      h.hp *= 2;
+    }
+  });
+}
+
+function loop(now) {
+  if (!state || state.over) return;
+  const dt = (now - state.lastTime) / 1000;
+  state.lastTime = now;
+  update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+
+function update(dt) {
+  // Движение лидера (Соника) и следование команды
+  const lead = state.heroes.find(h => h.hp > 0);
+  if (lead) {
+    if (keys['ArrowUp'] || keys['KeyW']) lead.y = Math.max(30, lead.y - 250 * dt);
+    if (keys['ArrowDown'] || keys['KeyS']) lead.y = Math.min(470, lead.y + 250 * dt);
+    if (keys['ArrowLeft'] || keys['KeyA']) lead.x = Math.max(30, lead.x - 250 * dt);
+    if (keys['ArrowRight'] || keys['KeyD']) lead.x = Math.min(400, lead.x + 250 * dt);
+
+    state.heroes.forEach((h, idx) => {
+      if (h !== lead && h.hp > 0) {
+        const targetY = Math.min(470, Math.max(30, lead.y + (idx - 1.5) * 45));
+        h.y += (targetY - h.y) * 5 * dt;
+        h.x += (lead.x - idx * 15 - h.x) * 5 * dt;
+      }
+    });
+  }
+
+  // Заряд Изумруда Хаоса
+  state.chaosCharge = Math.min(100, state.chaosCharge + 8 * dt);
+  const btn = document.getElementById('chaosBtn');
+  btn.disabled = state.chaosCharge < 100;
+  btn.textContent = `[4] Изумруд-Хаоса (${Math.floor(state.chaosCharge)}%)`;
+
+  // Спавн Метал Соников
+  state.metalTimer -= dt;
+  if (state.metalTimer <= 0) {
+    state.metalTimer = state.cfg.metalInterval;
+    state.metals.push({
+      x: 720, y: 50 + Math.random() * 400,
+      hp: state.cfg.metalHp, maxHp: state.cfg.metalHp
+    });
+  }
+
+  // Движение и атаки Эггманов
+  state.eggmans.forEach(e => {
+    if (e.hp <= 0) return;
+    e.y += e.dir * 120 * dt;
+    if (e.y < 40 || e.y > 460) e.dir *= -1;
+    if (Math.random() < 0.02) {
+      state.projectiles.push({ x: e.x - 25, y: e.y, vx: -6, color: '#ff0000', fromHero: false, dmg: 15, radius: 8 });
+    }
+  });
+
+  // Движение и атаки Метал Соников
+  state.metals.forEach(m => {
+    m.x -= 60 * dt;
+    if (Math.random() < 0.015) {
+      state.projectiles.push({ x: m.x - 15, y: m.y, vx: -8, color: '#00ffff', fromHero: false, dmg: 10, radius: 5 });
+    }
+  });
+
+  // Снаряды и столкновения
+  state.projectiles.forEach(p => {
+    p.x += p.vx;
+    if (p.fromHero) {
+      state.eggmans.forEach(e => {
+        if (e.hp > 0 && Math.hypot(p.x - e.x, p.y - e.y) < 30) {
+          e.hp -= p.dmg; p.dead = true;
+        }
+      });
+      state.metals.forEach(m => {
+        if (m.hp > 0 && Math.hypot(p.x - m.x, p.y - m.y) < 20) {
+          m.hp -= p.dmg; p.dead = true;
+        }
+      });
+    } else {
+      state.heroes.forEach(h => {
+        if (h.hp > 0 && Math.hypot(p.x - h.x, p.y - h.y) < 20) {
+          h.hp -= p.dmg; p.dead = true;
+        }
+      });
+    }
+  });
+
+  state.projectiles = state.projectiles.filter(p => !p.dead && p.x > 0 && p.x < 900);
+  state.metals = state.metals.filter(m => m.hp > 0 && m.x > 0);
+
+  if (state.eggmans.every(e => e.hp <= 0)) { state.over = true; state.win = true; draw(); }
+  if (state.heroes.every(h => h.hp <= 0)) { state.over = true; state.win = false; draw(); }
+}
+
+function draw() {
+  ctx.clearRect(0, 0, 900, 500);
+
+  // Герои
+  state.heroes.forEach(h => {
+    if (h.hp <= 0) return;
+    ctx.fillStyle = h.super ? h.superColor : h.color;
+    ctx.beginPath(); ctx.arc(h.x, h.y, 18, 0, Math.PI * 2); ctx.fill();
+    if (h.super) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.stroke(); }
+    ctx.fillStyle = '#fff'; ctx.font = '12px sans-serif';
+    ctx.fillText(`${h.name}: ${Math.ceil(h.hp)}`, h.x - 25, h.y - 24);
+  });
+
+  // Эггманы
+  state.eggmans.forEach((e, i) => {
+    if (e.hp <= 0) return;
+    ctx.fillStyle = '#cc0000';
+    ctx.beginPath(); ctx.arc(e.x, e.y, 28, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.fillText(`Эггман #${i+1}: ${Math.ceil(e.hp)}`, e.x - 35, e.y - 34);
+  });
+
+  // Метал Соники
+  state.metals.forEach(m => {
+    ctx.fillStyle = '#4682b4';
+    ctx.beginPath(); ctx.arc(m.x, m.y, 15, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.fillText(`Метал: ${Math.ceil(m.hp)}`, m.x - 22, m.y - 20);
+  });
+
+  // Снаряды
+  state.projectiles.forEach(p => {
+    ctx.fillStyle = p.color;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2); ctx.fill();
+  });
+
+  // Таймер спавна
+  ctx.fillStyle = '#fff'; ctx.font = '14px sans-serif';
+  ctx.fillText(`Метал Соник через: ${Math.ceil(state.metalTimer)}с`, 710, 25);
+
+  if (state.over) {
+    ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillRect(0, 0, 900, 500);
+    ctx.fillStyle = '#ffd700'; ctx.font = 'bold 40px sans-serif';
+    ctx.fillText(state.win ? 'ПОБЕДА КОМАНДЫ СОНИКА!' : 'ЭГГМАН ПОБЕДИЛ!', 210, 260);
+  }
+}
+</script>
+</body>
+</html>
